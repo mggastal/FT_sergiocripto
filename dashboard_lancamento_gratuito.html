@@ -644,7 +644,8 @@ const META_TABLES = null;
 const DATA_GERACAO = null;
 const META_BD = null;
 const PESQUISA = null;
-const LPV_DATA = null;
+const LPV_ALL = null;   // {lançamento: dados} — injetado pelo gerador
+let LPV_DATA = null;     // dados do lançamento selecionado
 const LPV_MODO = 'leads'; // 'leads' ou 'vendas' — injetado pelo gerador
 const VENDAS_DATA = null;
 const CRIPUB = null;
@@ -687,8 +688,8 @@ const TRANSLATIONS = {
     temp_ttl:         'Temperatura',
     temp_quente:      'Quente',
     temp_frio:        'Frio',
-    chart_leads_ttl:  'Vendas Diárias & Investimento',
-    chart_leads_sub:  'Vendas (barras verdes) · Invest. (linha roxa) · CPV (linha preta tracejada)',
+    chart_leads_ttl:  'Leads Diários & Investimento',
+    chart_leads_sub:  'Leads (barras) · Invest. (linha) · CPL (linha tracejada)',
     campanhas:        'Campanhas',
     segmentacao:      'Segmentação',
     genero:           'Gênero',
@@ -885,8 +886,8 @@ const TRANSLATIONS = {
     temp_ttl:         'Temperatura',
     temp_quente:      'Caliente',
     temp_frio:        'Frío',
-    chart_leads_ttl:  'Ventas Diarias & Inversión',
-    chart_leads_sub:  'Ventas (barras verdes) · Inversión (línea morada) · CPV (línea negra punteada)',
+    chart_leads_ttl:  'Leads Diarios & Inversión',
+    chart_leads_sub:  'Leads (barras) · Inversión (línea) · CPL (línea punteada)',
     campanhas:        'Campañas',
     segmentacao:      'Segmentación',
     genero:           'Género',
@@ -1377,7 +1378,7 @@ function getPeriodKey(){
   return 'all';
 }
 
-// Temperatura (Quente = -TT-, Frio = -TF- no nome da campanha) recalculada pelo
+// Temperatura (Quente = -TT-/-HOT-, Frio = -TF-/-COLD- no nome da campanha) recalculada pelo
 // META_RAW_CAMP, respeitando lançamento, período, datas e filtro de campanha.
 function calcTempFromRaw(){
   if(!META_RAW_CAMP?.length) return null;
@@ -1392,7 +1393,7 @@ function calcTempFromRaw(){
     if(periodDays>0 && (dt<ini||dt>fim)) return;
     if(dateI&&dt<dateI) return;
     if(dateF&&dt>dateF) return;
-    const k=r.c.includes('-TT-')?'quente':(r.c.includes('-TF-')?'frio':null);
+    const k=/-TT-|-HOT-/.test(r.c)?'quente':(/-TF-|-COLD-/.test(r.c)?'frio':null);
     if(!k) return;
     t[k].spend+=r.sp||0; t[k].leads+=r.ld||0;
   });
@@ -2326,6 +2327,7 @@ function setFiltroAtivo(grupo,btn){
   metaCampSel=new Set();
   document.querySelectorAll('#lctBar button').forEach(b=>b.classList.remove('active'));
   if(btn) btn.classList.add('active');
+  updCmpNav();
   rerenderActive();
 }
 function toggleLabels(el){
@@ -2846,9 +2848,25 @@ function cpToggleRow(i){
 // Usa META_DAILY de cada código. Ignora o filtro de período: compara lançamentos inteiros
 // ou os N primeiros dias de captação (N = dias do lançamento mais recente).
 let cmpModo='full';
+// Grupo de comparação do lançamento selecionado (null = sem aba Comparar)
+function CMP(){
+  const gs=Array.isArray(COMPARATIVO)?COMPARATIVO:(COMPARATIVO?[COMPARATIVO]:[]);
+  return gs.find(g=>g&&g.codes&&g.codes.length>1&&g.codes.includes(filtroAtivo))||null;
+}
+function updCmpNav(){
+  LPV_DATA=(LPV_ALL&&LPV_ALL[filtroAtivo])||null;
+  const sl=document.getElementById('sbLp'); if(sl) sl.style.display=LPV_DATA?'':'none';
+  const pl=document.getElementById('page-lp');
+  if(!LPV_DATA&&pl&&pl.classList.contains('active')) goPage('meta',document.querySelector('.sb-item'));
+  const sb=document.getElementById('sbCmp'); if(!sb) return;
+  const g=CMP(); sb.style.display=g?'':'none';
+  const cl=document.getElementById('sbCmpLbl'); if(cl) cl.textContent=cmpTitulo();
+  const pg=document.getElementById('page-cmp');
+  if(!g&&pg&&pg.classList.contains('active')) goPage('meta',document.querySelector('.sb-item'));
+}
 const CMP_CORES=['#94a3b8','#3b82f6','#B8860B','#059669','#9333ea','#dc2626'];
 function cmpSeries(code){
-  const d=COMPARATIVO?.daily?.[code]||META_DAILY?.[code]; if(!d?.days?.length) return null;
+  const d=CMP()?.daily?.[code]||META_DAILY?.[code]; if(!d?.days?.length) return null;
   const dts=d.days.map(parseDayStr);
   const i0=d.spend.findIndex(v=>(v||0)>0); if(i0<0) return null;
   let i1=d.spend.length-1; while(i1>i0&&!((d.spend[i1]||0)>0)) i1--;
@@ -2869,7 +2887,7 @@ function setCmpModo(m){
   renderCmp();
 }
 function renderCmp(){
-  const codes=(COMPARATIVO&&COMPARATIVO.codes)||[];
+  const codes=(CMP()&&CMP().codes)||[];
   const S=codes.map(cmpSeries).filter(Boolean);
   const el=document.getElementById('cmpBody');
   if(!S.length){el.innerHTML=`<div class="cmp-empty">${t('sem_dados')}</div>`;return;}
@@ -2947,7 +2965,7 @@ function renderCmp(){
   });
 }
 
-function cmpTitulo(){return t('nav_cmp')+(COMPARATIVO&&COMPARATIVO.label?' '+COMPARATIVO.label:'');}
+function cmpTitulo(){const g=CMP();return t('nav_cmp')+(g&&g.label?' '+g.label:'');}
 
 function goPage(p,btn){
   document.querySelectorAll('.page-section').forEach(e=>e.classList.remove('active'));
@@ -3022,12 +3040,9 @@ function closeSb(){document.getElementById('sidebar').classList.remove('open');d
   }
   applyI18n();
   document.getElementById('sbVendas').style.display=((typeof MOSTRAR_VENDAS==='undefined'||MOSTRAR_VENDAS)&&VENDAS_DATA&&VENDAS_DATA!==false)?'':'none';
-  const _sbLp=document.getElementById('sbLp');
-  if(_sbLp) _sbLp.style.display=(LPV_DATA&&LPV_DATA!==null)?'':'none';
   const _sbCp=document.getElementById('sbCripub');
   if(_sbCp) _sbCp.style.display=(CRIPUB&&CRIPUB.rows)?'':'none';
-  const _sbCmp=document.getElementById('sbCmp');
-  if(_sbCmp) _sbCmp.style.display=(COMPARATIVO&&COMPARATIVO.codes&&COMPARATIVO.codes.length>1)?'':'none';
+  updCmpNav();
   renderMeta();
 })();
 

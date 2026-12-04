@@ -39,9 +39,17 @@ USAR_PESQUISA    = False           # False = oculta aba Pesquisa
 USAR_VENDAS      = True            # False = oculta aba Vendas
 USAR_CRIPUB      = True            # aba "Criativos & Públicos" (soma por nome entre campanhas)
 # Aba "Comparar": lançamentos da mesma série lado a lado (labels de LANCAMENTO_CODS). None = oculta
-COMPARATIVO      = {"label": "TLCs", "codes": ["TLC01", "TLC02", "TLC03"]}
+# Lista de grupos; a aba só aparece quando o lançamento selecionado está num grupo (VSL02 = sem comparativo)
+COMPARATIVO      = [
+    {"label": "TLCs", "codes": ["TLC01", "TLC02", "TLC03"]},
+    {"label": "IPs",  "codes": ["IP01", "IP02", "IP03", "IP04"]},
+]
 COMPARATIVO_EXCLUIR = r"RETARGETING|REMARKETING|RMKT"   # campanhas fora da comparação (regex no nome)
-LPV_LANCAMENTO   = "TLC03"         # Lançamento com comparativo de LPs; None = desativa aba
+# Lançamentos com aba "Comparar LPs" (a aba segue o lançamento selecionado). [] = desativa
+LPV_LANCAMENTOS  = ["VSL02", "TLC03"]
+LPV_LANCAMENTO   = LPV_LANCAMENTOS[0] if LPV_LANCAMENTOS else None   # compat
+# Campanhas sem "LPVxx" no nome contam como esta LP (ex.: VSL02 hoje só tem a /taller-cripto/)
+LPV_PADRAO       = {"VSL02": "LPV01"}
 # Lançamentos cuja conversão é outra métrica (substitui a soma padrão de leads nessas campanhas)
 COL_CR = "Action FB Pixel Complete Registration (Offsite Conversion)"
 LEAD_OVERRIDE    = {"VSL02": COL_CR}   # VSL perpétuo: conversão = CompleteRegistration (clique no Typeform)
@@ -220,8 +228,8 @@ def calc_temp(p):
     def t_kpi(sub):
         sp = float(sub["spend"].sum()); ld = float(sub["leads"].sum())
         return {"spend": round(sp,2), "leads": int(ld), "cpl": round(sp/ld,2) if ld>0 else None}
-    q = p[p["campaign"].str.contains("-TT-", na=False)]
-    f = p[p["campaign"].str.contains("-TF-", na=False)]
+    q = p[p["campaign"].str.contains("-TT-|-HOT-", na=False, regex=True)]
+    f = p[p["campaign"].str.contains("-TF-|-COLD-", na=False, regex=True)]
     return {"quente": t_kpi(q), "frio": t_kpi(f)}
 
 def meta_kpis(df):
@@ -758,11 +766,11 @@ def replace_js_const(html, name, value):
 
 
 # ══ COMPARAÇÃO LP (LPV01 vs LPV02) ════════════════════════
-def build_lpv_data(df):
+def build_lpv_data(df, _lct_filter=None):
     import re as _re
     from collections import defaultdict
-    # Usa LPV_LANCAMENTO se definido, senão primeiro da lista
-    _lct_filter = globals().get("LPV_LANCAMENTO") or (LANCAMENTO_CODS[0] if LANCAMENTO_CODS else None)
+    _lct_filter = _lct_filter or globals().get("LPV_LANCAMENTO") or (LANCAMENTO_CODS[0] if LANCAMENTO_CODS else None)
+    _padrao = LPV_PADRAO.get(_lct_filter)
     sub = df[df["lct_codes"].apply(lambda c: _lct_filter in c)] if _lct_filter else df
 
     lpv_daily = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
@@ -773,7 +781,7 @@ def build_lpv_data(df):
 
     def detect_lpv(camp):
         m = _re.search(r"LPV(\d+)", camp)
-        return ("LPV" + m.group(1)) if m else None
+        return ("LPV" + m.group(1)) if m else _padrao
 
     for _, row in sub.iterrows():
         camp = str(row.get("campaign", ""))
@@ -856,8 +864,12 @@ def build_comparativo(df):
     """Série diária por lançamento para a aba Comparar, sem retargeting."""
     if not COMPARATIVO: return None
     sub=df[~df["campaign"].astype(str).str.contains(COMPARATIVO_EXCLUIR,case=False,regex=True,na=False)] if COMPARATIVO_EXCLUIR else df
-    daily={c: build_daily(subset_for_group(sub,c)) for c in COMPARATIVO["codes"] if c in LANCAMENTO_CODS}
-    return {**COMPARATIVO,"daily":daily}
+    grupos=COMPARATIVO if isinstance(COMPARATIVO,list) else [COMPARATIVO]
+    out=[]
+    for g in grupos:
+        daily={c: build_daily(subset_for_group(sub,c)) for c in g["codes"] if c in LANCAMENTO_CODS}
+        out.append({**g,"daily":daily})
+    return out
 
 def inject_all(tpl, meta_k, meta_d, meta_dc, meta_raw_c, meta_t, meta_bd, pes, lpv_data=None, vendas_data=None, cripub=None, cmp_data=None):
     html=Path(tpl).read_text(encoding="utf-8")
@@ -871,7 +883,7 @@ def inject_all(tpl, meta_k, meta_d, meta_dc, meta_raw_c, meta_t, meta_bd, pes, l
     html=replace_js_const(html,"COMPARATIVO",      cmp_data if cmp_data else False)
     html=replace_js_const(html,"CRIPUB",           cripub if (USAR_CRIPUB and cripub) else False)
     if lpv_data is not None:
-        html=replace_js_const(html,"LPV_DATA", lpv_data)
+        html=replace_js_const(html,"LPV_ALL", lpv_data)
         # LPV_MODO: 'leads' para lançamentos de captação, 'vendas' para VSL/venda direta
         _lpv_modo = "leads"  # IP03 é captação
         html=re.sub(r"const LPV_MODO\s*=\s*[^;]+;", f"const LPV_MODO='{_lpv_modo}';", html, count=1)
@@ -946,19 +958,19 @@ def main():
         print("  (desativada)")
 
     print("\n[COMPARAÇÃO LP]")
-    _lpv_lancamento = globals().get("LPV_LANCAMENTO")
-    if _lpv_lancamento:
+    lpv_data = {}
+    for _lct in [l for l in LPV_LANCAMENTOS if l in LANCAMENTO_CODS]:
         try:
-            lpv_data = build_lpv_data(df_meta)
-            lpv_list = lpv_data.get("order", [])
-            for lv in lpv_list:
-                t = lpv_data[lv]["totals"]
-                print(f"  {lv}: {t['leads']} leads | CPL {MOEDA_SIMBOLO}{t['cpl']} | invest {MOEDA_SIMBOLO}{t['spend']:.2f}")
+            _d = build_lpv_data(df_meta, _lct)
+            if not _d.get("order"): continue
+            lpv_data[_lct] = _d
+            for lv in _d["order"]:
+                t = _d[lv]["totals"]
+                print(f"  {_lct} {lv}: {t['leads']} leads | CPL {MOEDA_SIMBOLO}{t['cpl']} | invest {MOEDA_SIMBOLO}{t['spend']:.2f}")
         except Exception as e:
-            print(f"  ⚠ {e}"); lpv_data = None
-    else:
+            print(f"  ⚠ {_lct}: {e}")
+    if not lpv_data:
         lpv_data = None
-        print("  (desativada)")
 
     print("\n[VENDAS]")
     vendas_data = None
