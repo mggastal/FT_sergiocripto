@@ -3,6 +3,7 @@
   "cor": "#B8860B",
   "letra": "SC",
   "lancamentos": [
+    "VSL02",
     "TLC03",
     "IP04",
     "IP03",
@@ -16,8 +17,8 @@
   "moeda_simbolo": "€",
   "atualizado": "04/12/2026",
   "kpis": {
-    "spend": 10351.45,
-    "leads": 721,
-    "cpl": 14.36
+    "spend": 106.89,
+    "leads": 2,
+    "cpl": 53.45
   }
 }

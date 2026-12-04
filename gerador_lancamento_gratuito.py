@@ -25,10 +25,11 @@ COR_ACENTO       = "#B8860B"
 #   ("LABEL","TERMO")   → botão mostra LABEL, busca "contém TERMO" no nome da campanha
 # Primeiro item = selecionado por padrão ao abrir o dashboard.
 LANCAMENTO_CODS  = [
+    ("VSL02",   "PERPETUO-VSL"),
     ("TLC03",   "TLC03"),
     ("IP04",    "IP04"),
     ("IP03",    "IP03"),
-    ("VSL",    "VSL"),
+    ("VSL",    "VSL-04AGO"),
     ("IP01",   "iP01"),
     ("IP02",   "IP02"),
     ("TLC01",  "TLC01"),
@@ -41,6 +42,9 @@ USAR_CRIPUB      = True            # aba "Criativos & Públicos" (soma por nome 
 COMPARATIVO      = {"label": "TLCs", "codes": ["TLC01", "TLC02", "TLC03"]}
 COMPARATIVO_EXCLUIR = r"RETARGETING|REMARKETING|RMKT"   # campanhas fora da comparação (regex no nome)
 LPV_LANCAMENTO   = "TLC03"         # Lançamento com comparativo de LPs; None = desativa aba
+# Lançamentos cuja conversão é outra métrica (substitui a soma padrão de leads nessas campanhas)
+COL_CR = "Action FB Pixel Complete Registration (Offsite Conversion)"
+LEAD_OVERRIDE    = {"VSL02": COL_CR}   # VSL perpétuo: conversão = CompleteRegistration (clique no Typeform)
 
 # ══ MOEDA ══════════════════════════════════════════════
 # Escolha a moeda do cliente:
@@ -95,6 +99,16 @@ def matched_codes(campaign_name):
     if not _LCT_PAIRS: return []
     name = str(campaign_name).lower()
     return [lb for lb,tr in _LCT_PAIRS if tr.lower() in name]
+
+def aplicar_lead_override(df, camp_col, num_fn):
+    """Nas campanhas de lançamentos em LEAD_OVERRIDE, leads = a coluna configurada."""
+    for lb, col in LEAD_OVERRIDE.items():
+        tr = dict(_LCT_PAIRS).get(lb)
+        if not tr or camp_col not in df.columns: continue
+        m = df[camp_col].astype(str).str.lower().str.contains(tr.lower(), regex=False)
+        vals = num_fn(df[col]) if col in df.columns else 0
+        df.loc[m, "leads"] = (vals[m] if col in df.columns else 0)
+    return df
 
 def filter_groups():
     return list(LANCAMENTO_CODS) + ["all"]
@@ -172,6 +186,7 @@ def load_meta():
     # leads = Action FB Pixel Custom + Action Omni Purchase (purchase configurado como lead tbm)
     # leads = soma de todas as métricas de lead/conversão (cada lançamento usa uma diferente)
     df["leads"] = df["leads_pixel"] + df["leads_native"] + df["purchases"]
+    df = aplicar_lead_override(df, "campaign", to_num)
     if "status" in df.columns:
         df["status"]=df["status"].astype(str).str.strip().str.upper()
     df["lct_codes"]=df["campaign"].apply(matched_codes)
@@ -430,6 +445,7 @@ def meta_breakdowns(df):
         for _lc in ["Action FB Pixel Custom (Offsite Conversion)","Action Leads","Action Omni Purchase"]:
             if _lc in df_ga.columns: leads_ga = leads_ga + to_num(df_ga[_lc])
         df_ga["leads"] = leads_ga
+        df_ga = aplicar_lead_override(df_ga, "Campaign Name", to_num)
         df_ga["age"]=df_ga["Age (Breakdown)"].astype(str)
         df_ga["gender"]=df_ga["Gender (Breakdown)"].astype(str)
         if "Campaign Name" in df_ga.columns:
@@ -446,6 +462,7 @@ def meta_breakdowns(df):
         for _lc in ["Action FB Pixel Custom (Offsite Conversion)","Action Leads","Action Omni Purchase"]:
             if _lc in df_pt.columns: leads_pt = leads_pt + to_num(df_pt[_lc])
         df_pt["leads"] = leads_pt
+        df_pt = aplicar_lead_override(df_pt, "Campaign Name", to_num)
         df_pt["platform"]=df_pt["Platform Position (Breakdown)"].astype(str)
         if "Campaign Name" in df_pt.columns:
             df_pt["lct_codes"]=df_pt["Campaign Name"].apply(matched_codes)
