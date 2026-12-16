@@ -15,10 +15,10 @@
   ],
   "moeda": "EUR",
   "moeda_simbolo": "€",
-  "atualizado": "15/12/2026",
+  "atualizado": "16/12/2026",
   "kpis": {
-    "spend": 465.84,
+    "spend": 473.83,
     "leads": 15,
-    "cpl": 31.06
+    "cpl": 31.59
   }
 }
