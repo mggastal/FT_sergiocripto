@@ -124,6 +124,8 @@ def aplicar_lead_override(df, camp_col, num_fn):
         vals = num_fn(df[col])
         df.loc[m, "leads"] = vals[m]
         for ini, fim, col_fb in LEAD_FALLBACK.get(lb, []):
+            if col_fb not in df.columns and col_fb == COL_LEAD and "leads_native" in df.columns:
+                col_fb = "leads_native"   # df principal renomeia "Action Leads" -> leads_native
             if col_fb not in df.columns or "date" not in df.columns: continue
             d = pd.to_datetime(df["date"], errors="coerce")
             w = m & (d >= pd.Timestamp(ini)) & (d <= pd.Timestamp(fim))
