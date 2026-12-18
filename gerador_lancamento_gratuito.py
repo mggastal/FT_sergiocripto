@@ -52,7 +52,12 @@ LPV_LANCAMENTO   = LPV_LANCAMENTOS[0] if LPV_LANCAMENTOS else None   # compat
 LPV_PADRAO       = {"VSL02": "LPV01"}
 # Lançamentos cuja conversão é outra métrica (substitui a soma padrão de leads nessas campanhas)
 COL_CR = "Action FB Pixel Complete Registration (Offsite Conversion)"
-LEAD_OVERRIDE    = {"VSL02": COL_CR}   # VSL perpétuo: conversão = CompleteRegistration (clique no Typeform)
+COL_LEAD = "Action Leads"
+# VSL perpétuo: conversão = CompleteRegistration (form /tallercripto/ + clique no Typeform).
+LEAD_OVERRIDE    = {"VSL02": COL_CR}
+# Janelas em que o CR estava quebrado: nelas o lead = maior valor entre CR e "Action Leads".
+# 16-18/12/2026: form da /tallercripto/ trocado por HTML próprio, só disparava Lead (GTM v40 corrigiu).
+LEAD_FALLBACK    = {"VSL02": [("2026-12-16", "2026-12-18", COL_LEAD)]}
 
 # ══ MOEDA ══════════════════════════════════════════════
 # Escolha a moeda do cliente:
@@ -114,8 +119,15 @@ def aplicar_lead_override(df, camp_col, num_fn):
         tr = dict(_LCT_PAIRS).get(lb)
         if not tr or camp_col not in df.columns: continue
         m = df[camp_col].astype(str).str.lower().str.contains(tr.lower(), regex=False)
-        vals = num_fn(df[col]) if col in df.columns else 0
-        df.loc[m, "leads"] = (vals[m] if col in df.columns else 0)
+        if col not in df.columns:
+            df.loc[m, "leads"] = 0; continue
+        vals = num_fn(df[col])
+        df.loc[m, "leads"] = vals[m]
+        for ini, fim, col_fb in LEAD_FALLBACK.get(lb, []):
+            if col_fb not in df.columns or "date" not in df.columns: continue
+            d = pd.to_datetime(df["date"], errors="coerce")
+            w = m & (d >= pd.Timestamp(ini)) & (d <= pd.Timestamp(fim))
+            df.loc[w, "leads"] = pd.concat([vals[w], num_fn(df.loc[w, col_fb])], axis=1).max(axis=1)
     return df
 
 def filter_groups():
